@@ -13,7 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-var expectedKeys = []string{"alibaba", "doubao", "google", "hailuo", "jimeng", "kling", "sora", "sunoapi", "vertex-ai", "vidu", "xai"}
+var expectedKeys = []string{"alibaba", "alibaba-speech", "doubao", "google", "hailuo", "jimeng", "kling", "minimax-tts", "sora", "sunoapi", "vertex-ai", "vidu", "volcengine-speech", "xai"}
 
 // The built-in request processing plugins and the stage hooks each exports.
 var requestPluginHooks = map[string][]string{
@@ -88,6 +88,10 @@ func TestBuiltInVendorPluginsDeclareNativeRoutesAndLegacyChannelTypes(t *testing
 		{"POST", "/v1" + vertexModel, "vertex-ai", jsplugin.RouteTypeDynamic, "", "operation", false, false},
 		{"POST", "/v1beta1" + vertexModel, "vertex-ai", jsplugin.RouteTypeDynamic, "", "operation", false, false},
 		{"POST", "/vertex-ai/v1beta1" + vertexModel, "vertex-ai", jsplugin.RouteTypeDynamic, "", "operation", true, false},
+		{"POST", "/alibaba-speech/v1/audio/transcriptions", "alibaba-speech", jsplugin.RouteTypeSubmit, "", "taskCreated", false, true},
+		{"GET", "/alibaba-speech/v1/tasks/:task_id", "alibaba-speech", jsplugin.RouteTypeQuery, "", "taskStatus", false, true},
+		{"POST", "/volcengine-speech/v1/audio/transcriptions", "volcengine-speech", jsplugin.RouteTypeSubmit, "", "taskCreated", false, true},
+		{"GET", "/volcengine-speech/v1/tasks/:task_id", "volcengine-speech", jsplugin.RouteTypeQuery, "", "taskStatus", false, true},
 	}
 	for _, expected := range routes {
 		t.Run(expected.method+" "+expected.path, func(t *testing.T) {
@@ -179,6 +183,21 @@ func TestBuiltInTaskPluginResponsesAndUsageContracts(t *testing.T) {
 			require.NoError(t, registerErr)
 
 			var responsesClaim jsplugin.ProtocolClaim
+			if plugin.Meta.ProtocolSupports(jsplugin.ProtocolOpenAISpeech, "sync") {
+				assert.True(t, plugin.Meta.ProtocolSupports(jsplugin.ProtocolOpenAISpeech, "sync"))
+				for _, model := range plugin.Meta.Models {
+					schema, _ := plugin.Meta.UsageForModels(model)
+					if _, asr := schema["audio_seconds"]; asr {
+						_, claimed := registry.Generation().LookupEndpoint("POST", "/v1/audio/speech", model)
+						assert.False(t, claimed, model)
+						continue
+					}
+					binding, claimed := registry.Generation().LookupEndpoint("POST", "/v1/audio/speech", model)
+					require.True(t, claimed, model)
+					assert.Same(t, plugin, binding.Plugin)
+				}
+				return
+			}
 			foundResponses := false
 			for _, claim := range plugin.Meta.Protocols {
 				if claim.Name == "openai_responses" {
@@ -246,6 +265,9 @@ func TestBuiltInResponsesDecodersEchoChannelMappedAlias(t *testing.T) {
 			registry := jsplugin.NewRegistry()
 			plugin, registerErr := registry.RegisterFactory(source, jsplugin.Options{Key: key})
 			require.NoError(t, registerErr)
+			if !plugin.Meta.ProtocolSupports("openai_responses", "sync") {
+				return
+			}
 			require.NotEmpty(t, plugin.Meta.Models)
 
 			alias := "alias-under-test"

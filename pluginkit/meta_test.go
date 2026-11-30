@@ -115,7 +115,7 @@ func TestRegistryDecodesAndValidatesUsageSchema(t *testing.T) {
 		{
 			name:          "unsupported numeric unit",
 			declaration:   `{type: "number", unit: "minute"}`,
-			expectedError: "unit must be second, count, token, or credit",
+			expectedError: "unit must be second, count, token, credit, or character",
 		},
 		{
 			name:          "boolean cannot mix unit",
@@ -994,4 +994,23 @@ func TestMetaFieldsMatchSchemaProperties(t *testing.T) {
 	}
 	require.NoError(t, unmarshalJSON(SchemaV1, &schema))
 	assert.ElementsMatch(t, slices.Collect(maps.Keys(schema.Properties)), metaFields)
+}
+
+func TestCharacterUsageExamplesRequireBoundedIntegers(t *testing.T) {
+	for _, tc := range []struct {
+		value string
+		valid bool
+	}{
+		{"0", true}, {"2000000", true}, {"2000001", false}, {"0.5", false}, {"-1", false}, {`"4"`, false},
+	} {
+		t.Run(tc.value, func(t *testing.T) {
+			source := routingTestPluginSource("characters", 0, `["speech"]`, `usageSchema:{characters:{type:"number",unit:"character"}},usageExamples:[{label:"sample",facts:{characters:`+tc.value+`}}],`, "")
+			_, err := CompilePlugin(source, Options{})
+			if tc.valid {
+				require.NoError(t, err)
+			} else {
+				require.Error(t, err)
+			}
+		})
+	}
 }

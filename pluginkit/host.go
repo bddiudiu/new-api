@@ -53,11 +53,12 @@ func NewAPIReservedKeys() []string {
 
 // Bounds of the usage facts a plugin reports and of its usage examples:
 // second facts at most MaxUsageSeconds, count facts at most MaxUsageCount,
-// token and credit facts at most MaxUsageQuota.
+// character facts at most MaxTaskCharacters, token and credit facts at most MaxUsageQuota.
 const (
-	MaxUsageSeconds = 3600
-	MaxUsageCount   = dto.MaxImageN
-	MaxUsageQuota   = math.MaxInt32
+	MaxUsageSeconds   = 3600
+	MaxUsageCount     = dto.MaxImageN
+	MaxTaskCharacters = 2_000_000
+	MaxUsageQuota     = math.MaxInt32
 )
 
 // Host is what the gateway running the plugins sets for all of them. A zero

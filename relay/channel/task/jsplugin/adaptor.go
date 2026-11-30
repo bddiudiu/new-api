@@ -54,6 +54,8 @@ type TaskAdaptor struct {
 	routeRequest   *pluginruntime.RouteRequestContext
 	requestHeaders map[string]string
 	files          []map[string]any
+	audioProbeURL  string
+	audioSeconds   float64
 	// hookRequestBody is hookRequestSource as hooks receive it.
 	hookRequestSource map[string]any
 	hookRequestBody   any
@@ -209,7 +211,7 @@ func (a *TaskAdaptor) ExtractUsageFactsValidated(c *gin.Context, info *relaycomm
 	}
 	usageContext := a.submitContext(c, info)
 	usageContext["usagePurpose"] = "facts"
-	facts, err := a.plugin.CallUsage(c.Request.Context(), "extractUsage", usageContext)
+	facts, err := a.plugin.CallUsage(pluginruntime.WithAudioDurationProbe(c.Request.Context(), a.probeAudioDuration), "extractUsage", usageContext)
 	if err != nil {
 		var invalid *pluginruntime.ResultError
 		if errors.As(err, &invalid) {
@@ -503,6 +505,8 @@ func (a *TaskAdaptor) ParseResponse(c *gin.Context, resp *http.Response, info *r
 	mediaType, _, _ := mime.ParseMediaType(resp.Header.Get("Content-Type"))
 	eventStream := mediaType == "text/event-stream"
 	acceptedStream := streaming || eventStream
+	pinnedValue, _ := c.Get(pluginruntime.ContextKeyPinnedEndpoint)
+	pinned, _ := pinnedValue.(pluginruntime.PinnedEndpoint)
 	relayed := false
 	defer func() {
 		switch {
@@ -515,7 +519,9 @@ func (a *TaskAdaptor) ParseResponse(c *gin.Context, resp *http.Response, info *r
 			a.keepReservation = true
 			submitted = &channel.TaskSubmitResponse{UpstreamTaskID: info.PublicTaskID, Immediate: &relaycommon.TaskInfo{Status: model.TaskStatusSuccess, Progress: taskcommon.ProgressComplete}}
 			taskErr = nil
-		case acceptedStream:
+		// Speech plugins also accept native ASR/TTS submissions. Once accepted,
+		// retrying an invalid response can start duplicate billable work.
+		case acceptedStream || pinned.Protocol == pluginruntime.ProtocolOpenAISpeech || a.plugin.Meta.ProtocolSupports(pluginruntime.ProtocolOpenAISpeech, "sync"):
 			taskErr.NoRetry = true
 		}
 	}()
@@ -714,6 +720,10 @@ func (a *TaskAdaptor) hookFetcher(baseURL, proxy string) pluginruntime.Fetcher {
 }
 
 func (a *TaskAdaptor) doFetchDescriptor(baseURL, key, proxy string, descriptor requestDescriptor) (*http.Response, error) {
+	return a.doFetchDescriptorContext(context.Background(), baseURL, key, proxy, descriptor)
+}
+
+func (a *TaskAdaptor) doFetchDescriptorContext(ctx context.Context, baseURL, key, proxy string, descriptor requestDescriptor) (*http.Response, error) {
 	if err := pluginruntime.ValidateRequestURL(descriptor.URL, baseURL, a.plugin.Meta.AllowedHosts); err != nil {
 		return nil, err
 	}
@@ -741,7 +751,7 @@ func (a *TaskAdaptor) doFetchDescriptor(baseURL, key, proxy string, descriptor r
 	if method == "" {
 		method = http.MethodGet
 	}
-	req, err := http.NewRequest(method, descriptor.URL, requestBody)
+	req, err := http.NewRequestWithContext(ctx, method, descriptor.URL, requestBody)
 	if err != nil {
 		return nil, err
 	}
@@ -961,6 +971,7 @@ func (a *TaskAdaptor) ParseTaskResult(task *model.Task, resp *http.Response, bod
 		RemoteUrl:        parsed.RemoteURL,
 		CompletionTokens: positiveInt(parsed.CompletionTokens),
 		TotalTokens:      positiveInt(parsed.TotalTokens),
+		PluginTaskData:   parsed.TaskData,
 	}
 	if pluginState := []byte(parsed.State); pluginState != nil {
 		if len(pluginState) > maxTaskPluginPersistedJSONBytes {
@@ -1145,7 +1156,11 @@ func (a *TaskAdaptor) BuildContentRequest(ctx context.Context, task *model.Task,
 	hookContext["artifactKey"] = artifactKey
 	hookContext["baseUrl"] = a.info.ChannelBaseUrl
 	hookContext["clientRequest"] = jsonValue(clientRequest)
-	key, err := a.taskCredentialLine(ctx, a.info.ApiKey, task)
+	rawKey := a.info.ApiKey
+	if task.PrivateData.Key != "" {
+		rawKey = task.PrivateData.Key
+	}
+	key, err := a.taskCredentialLine(ctx, rawKey, task)
 	if err != nil {
 		return nil, err
 	}
@@ -1156,6 +1171,48 @@ func (a *TaskAdaptor) BuildContentRequest(ctx context.Context, task *model.Task,
 	descriptor, err := a.plugin.CallRequestDescriptor(fetchContext, "buildContentRequest", hookContext)
 	if err != nil {
 		return nil, err
+	}
+	if descriptor.RefreshTask {
+		if task.Status != model.TaskStatusSuccess || descriptor.URL != "" || descriptor.Body != nil || len(descriptor.Headers) != 0 {
+			return nil, fmt.Errorf("content refresh requires a successful task and a refresh-only descriptor")
+		}
+		// Read this task through its existing query hook, never a second submit.
+		// Refresh is request-local: it cannot update status, settle or refund.
+		refreshContext, cancel := context.WithTimeout(ctx, 30*time.Second)
+		defer cancel()
+		refreshContext = pluginruntime.WithFetcher(refreshContext, a.hookFetcher(a.info.ChannelBaseUrl, a.info.ChannelSetting.Proxy))
+		queryContext, queryErr := a.queryContext(task, key, a.info.ChannelBaseUrl, a.info.ChannelSetting.Proxy)
+		if queryErr != nil {
+			return nil, fmt.Errorf("could not prepare artifact refresh")
+		}
+		queryDescriptor, queryErr := a.plugin.CallRequestDescriptor(refreshContext, "buildQueryRequest", queryContext)
+		if queryErr != nil {
+			return nil, fmt.Errorf("could not build artifact refresh query")
+		}
+		response, queryErr := a.doFetchDescriptorContext(refreshContext, a.info.ChannelBaseUrl, key, a.info.ChannelSetting.Proxy, queryDescriptor)
+		if queryErr != nil {
+			return nil, fmt.Errorf("artifact refresh query failed")
+		}
+		defer response.Body.Close()
+		body, readErr := io.ReadAll(io.LimitReader(response.Body, maxTaskPluginPersistedJSONBytes+1))
+		if readErr != nil || response.StatusCode < 200 || response.StatusCode >= 300 || len(body) > maxTaskPluginPersistedJSONBytes {
+			return nil, fmt.Errorf("artifact refresh returned an invalid response")
+		}
+		var refreshed any
+		if common.Unmarshal(body, &refreshed) != nil {
+			return nil, fmt.Errorf("artifact refresh returned invalid JSON")
+		}
+		parsed, queryErr := a.plugin.CallParseTaskResult(refreshContext, queryContext, refreshed, pluginkit.HookHTTPResponse(response))
+		if queryErr != nil || parsed.Status != string(model.TaskStatusSuccess) {
+			return nil, fmt.Errorf("refreshed artifact is unavailable")
+		}
+		// The previous hook received this map as read-only host data.
+		hookContext = maps.Clone(hookContext)
+		hookContext["data"], hookContext["contentRefreshed"] = refreshed, true
+		descriptor, err = a.plugin.CallRequestDescriptor(refreshContext, "buildContentRequest", hookContext)
+		if err != nil || descriptor.RefreshTask {
+			return nil, fmt.Errorf("artifact refresh did not resolve content")
+		}
 	}
 	method := strings.ToUpper(strings.TrimSpace(descriptor.Method))
 	if method == "" {
@@ -1453,6 +1510,7 @@ func (a *TaskAdaptor) buildSubmit(c *gin.Context, info *relaycommon.RelayInfo) (
 	if info.HasChannelMeta() {
 		fetchContext = pluginruntime.WithFetcher(fetchContext, a.hookFetcher(info.ChannelBaseUrl, info.ChannelSetting.Proxy))
 	}
+	fetchContext = pluginruntime.WithAudioDurationProbe(fetchContext, a.probeAudioDuration)
 	descriptor, err := a.plugin.CallRequestDescriptor(fetchContext, "buildSubmitRequest", a.submitContext(c, info))
 	if err != nil {
 		reason := "hook_failed"
@@ -1812,6 +1870,11 @@ func validateUsageValue(value any, schema pluginruntime.UsageFieldSchema) (float
 	limit := relaycommon.MaxTaskDurationSeconds
 	if schema.Unit == "count" {
 		limit = kitdto.MaxImageN
+	} else if schema.Unit == "character" {
+		limit = relaycommon.MaxTaskCharacters
+		if math.Trunc(number) != number {
+			return 0, fmt.Errorf("plugin character usage must be an integer")
+		}
 	}
 	if err := validateUsageNumberLimit(number, limit); err != nil {
 		return 0, err

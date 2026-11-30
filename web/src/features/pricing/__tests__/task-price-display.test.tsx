@@ -803,3 +803,14 @@ it('summarises the model-level token price in list and card views when ordinary 
   expect(screen.queryByText(/providers/)).not.toBeInTheDocument()
   expect(screen.queryByText(/price not configured/)).not.toBeInTheDocument()
 })
+
+it('displays character unit prices per 10K in the shared breakdown', () => {
+  render(
+    <DynamicPricingBreakdown
+      billingExpr='tier("tts", u("characters") * 0.3 / 10000)'
+      usageSchema={{ characters: { type: 'number', unit: 'character' } }}
+    />
+  )
+  expect(screen.getAllByText('$0.3/10K characters').length).toBeGreaterThan(0)
+  expect(screen.queryByText(/1M token/)).not.toBeInTheDocument()
+})

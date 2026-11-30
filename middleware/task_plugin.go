@@ -697,14 +697,21 @@ func jsonBodyBoolFlags(c *gin.Context) (stream, background bool) {
 	if err != nil {
 		return false, false
 	}
-	values, err := common.ReadBodyJSONFields(storage, "stream", "background")
+	values, err := common.ReadBodyJSONFields(storage, "stream", "background", "stream_format")
 	if err != nil {
 		return false, false
 	}
-	return values[0].Type == ojson.True, values[1].Type == ojson.True
+	stream = values[0].Type == ojson.True
+	if c.Request.URL.Path == "/v1/audio/speech" && values[2].String() == "sse" {
+		stream = true
+	}
+	return stream, values[1].Type == ojson.True
 }
 
 func unsupportedProtocolFormMessage(candidates []pluginruntime.ProtocolBinding, protocol string, stream, background bool) string {
+	if protocol == pluginruntime.ProtocolOpenAISpeech {
+		return `Speech supports synchronous audio only. Remove stream/background and use "stream_format": "audio".`
+	}
 	supports := func(mode string) bool {
 		for _, candidate := range candidates {
 			if candidate.Plugin != nil && candidate.Plugin.Meta.ProtocolSupports(protocol, mode) {
