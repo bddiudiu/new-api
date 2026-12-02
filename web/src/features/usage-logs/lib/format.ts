@@ -33,6 +33,7 @@ import { translateServerText } from '@/lib/server-error-message'
 import type { UsageLog } from '../data/schema'
 import type { LogOtherData } from '../types'
 import { buildQuotaAuditOperation } from './quota-audit-operation'
+import { isSourceTrackedLogType } from './utils'
 
 export { normalizeTierLabel }
 
@@ -599,6 +600,21 @@ export function logTokenName(
   return log.token_id === 0
     ? translateServerText(t, log.token_name)
     : log.token_name
+}
+
+/**
+ * Format the client source label for tracked usage logs.
+ * Historical or unset tracked logs default to Third-party App.
+ */
+export function formatLogSource(
+  log: Pick<UsageLog, 'type' | 'source'>,
+  t: (key: string, opts?: Record<string, unknown>) => string
+): string {
+  if (!isSourceTrackedLogType(log.type)) return ''
+  const raw = log.source?.trim() || 'third_party'
+  if (raw === 'third_party') return t('Third-party App')
+  if (raw === 'playground') return t('Playground')
+  return raw
 }
 
 /**

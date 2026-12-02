@@ -53,6 +53,7 @@ export interface CommonLogFilters extends CommonFilters {
   model?: string
   token?: string
   group?: string
+  source?: string
   username?: string
   requestId?: string
   upstreamRequestId?: string
@@ -527,6 +528,7 @@ export interface GetLogsParams {
   end_timestamp?: number
   channel?: number
   group?: string
+  source?: string
   request_id?: string
   upstream_request_id?: string
 }
@@ -551,6 +553,7 @@ export interface GetLogStatsParams {
   end_timestamp?: number
   channel?: number
   group?: string
+  source?: string
   request_id?: string
   upstream_request_id?: string
 }

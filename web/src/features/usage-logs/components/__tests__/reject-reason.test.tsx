@@ -47,6 +47,7 @@ function makeLog(other: LogOtherData): UsageLog {
     group: 'default',
     ip: '',
     other: JSON.stringify(other),
+    source: '',
     request_id: 'req-1',
     upstream_request_id: '',
   }

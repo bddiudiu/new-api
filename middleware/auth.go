@@ -17,6 +17,7 @@ import (
 	"github.com/QuantumNous/new-api/relaykit/types"
 	"github.com/QuantumNous/new-api/service"
 	"github.com/QuantumNous/new-api/service/authz"
+	"github.com/QuantumNous/new-api/setting/operation_setting"
 	"github.com/QuantumNous/new-api/setting/ratio_setting"
 
 	"github.com/gin-gonic/gin"
@@ -533,6 +534,14 @@ func TokenAuthReadOnly() func(c *gin.Context) {
 
 func TokenAuth() func(c *gin.Context) {
 	return func(c *gin.Context) {
+		explicitSource := c.Request.Header.Get(operation_setting.LogSourceHeader)
+		c.Request.Header.Del(operation_setting.LogSourceHeader)
+		if explicitSource == "" {
+			explicitSource = c.Query("app_source")
+		}
+		if c.GetString(string(constant.ContextKeyRequestSource)) == "" {
+			common.SetContextKey(c, constant.ContextKeyRequestSource, operation_setting.ResolveLogSource(explicitSource))
+		}
 		// 先检测是否为ws
 		applyWebSocketSubprotocolAuthorization(c.Request.Header)
 		// 检查path包含/v1/messages 或 /v1/models

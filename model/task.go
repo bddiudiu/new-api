@@ -167,6 +167,7 @@ type TaskRequestPlugins struct {
 type TaskExecutionSnapshot struct {
 	RequestID   string              `json:"request_id,omitempty"`
 	RequestPath string              `json:"request_path,omitempty"`
+	Source      string              `json:"source,omitempty"`
 	TaskPlugin  *TaskPluginSnapshot `json:"task_plugin,omitempty"`
 }
 

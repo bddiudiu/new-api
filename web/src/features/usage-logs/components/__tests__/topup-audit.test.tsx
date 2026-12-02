@@ -66,6 +66,7 @@ function renderTopupDetails(other: LogOtherData, isAdmin = true): void {
     group: '',
     ip: '203.0.113.17',
     other: JSON.stringify(other),
+    source: '',
     request_id: '',
     upstream_request_id: '',
   }

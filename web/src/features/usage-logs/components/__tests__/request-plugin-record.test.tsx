@@ -133,6 +133,7 @@ function makeLog(logOther: LogOtherData = other): UsageLog {
     group: 'default',
     ip: '',
     other: JSON.stringify(logOther),
+    source: '',
     request_id: 'req-1',
     upstream_request_id: '',
   }

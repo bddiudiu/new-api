@@ -76,6 +76,7 @@ import { cn } from '@/lib/utils'
 import { AuditDetailFields } from '../../audit/components/audit-detail-fields'
 import type { UsageLog } from '../../data/schema'
 import {
+  formatLogSource,
   parseLogOther,
   getParamOverrideActionLabel,
   parseAuditLine,
@@ -709,6 +710,7 @@ export function DetailsDialog(props: DetailsDialogProps) {
   const reasoningEffortVariant = getReasoningEffortVariant(
     other?.reasoning_effort
   )
+  const sourceLabel = formatLogSource(props.log, t)
 
   return (
     <Dialog
@@ -792,6 +794,8 @@ export function DetailsDialog(props: DetailsDialogProps) {
               mono
             />
           )}
+
+          {sourceLabel && <DetailRow label={t('Source')} value={sourceLabel} />}
 
           {showAdminIp && (
             <DetailRow

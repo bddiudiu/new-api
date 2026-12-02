@@ -411,9 +411,14 @@ func migrateLOGDB() error {
 	return LOG_DB.AutoMigrate(&Log{})
 }
 
+const clickHouseLogAddSourceColumnSQL = "ALTER TABLE logs ADD COLUMN IF NOT EXISTS source String DEFAULT ''"
+
 func migrateClickHouseLogDB() error {
 	ttlDays := clickHouseLogTTLDays()
 	if err := LOG_DB.Exec(clickHouseLogCreateTableSQL(ttlDays)).Error; err != nil {
+		return err
+	}
+	if err := LOG_DB.Exec(clickHouseLogAddSourceColumnSQL).Error; err != nil {
 		return err
 	}
 	return syncClickHouseLogTTL(ttlDays)
@@ -464,6 +469,7 @@ CREATE TABLE IF NOT EXISTS logs (
 	ip String DEFAULT '',
 	request_id String DEFAULT '',
 	upstream_request_id String DEFAULT '',
+	source String DEFAULT '',
 	other String DEFAULT ''
 )
 ENGINE = MergeTree()

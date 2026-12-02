@@ -175,6 +175,7 @@ describe('quota adjustment log localization', () => {
         token_id: 0,
         group: '',
         ip: '',
+        source: '',
         request_id: 'quota-request',
         upstream_request_id: '',
         other: JSON.stringify({

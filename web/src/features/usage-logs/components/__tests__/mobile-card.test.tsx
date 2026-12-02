@@ -337,3 +337,20 @@ it('shows loading placeholders without displaying stale log fields', () => {
     screen.queryByRole('button', { name: /^Model:/ })
   ).not.toBeInTheDocument()
 })
+
+it('shows client source in mobile log cards for tracked types only', () => {
+  const first = renderLogs()
+  expect(screen.getByText('Third-party App')).toBeVisible()
+  first.unmount()
+
+  const second = renderLogs({
+    logs: [{ ...log, source: 'zhan_ai' }],
+  })
+  expect(screen.getByText('zhan_ai')).toBeVisible()
+  second.unmount()
+
+  renderLogs({
+    logs: [{ ...log, type: 1, source: '', other: '' }],
+  })
+  expect(screen.queryByText('Third-party App')).toBeNull()
+})

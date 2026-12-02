@@ -56,6 +56,7 @@ import { useSystemConfigStore } from '@/stores/system-config-store'
 import { LOG_TYPE_ALL_VALUE } from '../../constants'
 import type { UsageLog } from '../../data/schema'
 import {
+  formatLogSource,
   formatModelName,
   decodeBillingExprB64,
   getTieredBillingSummary,
@@ -676,6 +677,28 @@ export function useCommonLogsColumns(
         )
       },
       size: 160,
+    })
+    columns.push({
+      accessorKey: 'source',
+      header: t('Source'),
+      cell: ({ row }) => {
+        const log = row.original
+        const sourceLabel = formatLogSource(log, t)
+        if (!sourceLabel) return null
+        const rawSource = log.source?.trim() || 'third_party'
+        const variant: StatusBadgeProps['variant'] =
+          rawSource === 'third_party' ? 'neutral' : 'blue'
+        return (
+          <StatusBadge
+            label={sourceLabel}
+            variant={variant}
+            size='sm'
+            showDot={false}
+            copyable={false}
+          />
+        )
+      },
+      size: 120,
     })
     columns.push(
       {

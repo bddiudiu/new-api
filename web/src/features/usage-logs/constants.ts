@@ -369,3 +369,24 @@ export const DISPLAYABLE_LOG_TYPES = [0, 2, 5, 6] as const
  * Log types that show timing info
  */
 export const TIMING_LOG_TYPES = [2, 5] as const
+
+/**
+ * Log types that record and display client source
+ */
+export const SOURCE_TRACKED_LOG_TYPES = [
+  LOG_TYPE_ENUM.CONSUME,
+  LOG_TYPE_ENUM.ERROR,
+  LOG_TYPE_ENUM.REFUND,
+  LOG_TYPE_ENUM.MEETING,
+  LOG_TYPE_ENUM.MODEL_UNLOCK,
+  LOG_TYPE_ENUM.VOICE,
+] as const
+
+export const LOG_SOURCE_ALL_VALUE = '__all__' as const
+
+export const LOG_SOURCE_FILTERS = [
+  { label: 'All Sources', value: LOG_SOURCE_ALL_VALUE },
+  { label: 'zhan_ai', value: 'zhan_ai' },
+  { label: 'Third-party App', value: 'third_party' },
+  { label: 'Playground', value: 'playground' },
+] as const

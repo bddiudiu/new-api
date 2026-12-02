@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/i18n"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/service"
@@ -20,6 +21,7 @@ type RecordLogWithQuotaRequest struct {
 	LogType int    `json:"log_type"`
 	Quota   int    `json:"quota"`
 	Content string `json:"content"`
+	Source  string `json:"source"`
 	Other   string `json:"other"`
 }
 
@@ -52,6 +54,14 @@ func RecordLogWithQuota(c *gin.Context) {
 		common.ApiErrorT(c, "Consumption logging is disabled")
 		return
 	}
+	explicitSource := strings.TrimSpace(req.Source)
+	if c.Request != nil {
+		if explicitSource == "" {
+			explicitSource = c.Request.Header.Get(operation_setting.LogSourceHeader)
+		}
+		c.Request.Header.Del(operation_setting.LogSourceHeader)
+	}
+	common.SetContextKey(c, constant.ContextKeyRequestSource, operation_setting.ResolveLogSource(explicitSource))
 	if err := model.RecordLogWithQuota(req.UserId, req.LogType, req.Quota, req.Content, req.Other, c); err != nil {
 		common.ApiError(c, err)
 		return
@@ -72,6 +82,7 @@ func logFilterFromQuery(c *gin.Context, admin bool) model.LogFilter {
 		ModelName:         c.Query("model_name"),
 		TokenName:         c.Query("token_name"),
 		Group:             c.Query("group"),
+		Source:            strings.TrimSpace(c.Query("source")),
 		RequestId:         c.Query("request_id"),
 		UpstreamRequestId: c.Query("upstream_request_id"),
 	}
@@ -255,7 +266,8 @@ func GetLogsStat(c *gin.Context) {
 	modelName := c.Query("model_name")
 	channel, _ := strconv.Atoi(c.Query("channel"))
 	group := c.Query("group")
-	stat, err := model.SumUsedQuota(logType, startTimestamp, endTimestamp, modelName, username, tokenName, channel, group)
+	source := strings.TrimSpace(c.Query("source"))
+	stat, err := model.SumUsedQuota(logType, startTimestamp, endTimestamp, modelName, username, tokenName, channel, group, source)
 	if err != nil {
 		common.ApiError(c, err)
 		return
@@ -289,7 +301,8 @@ func GetLogsSelfStat(c *gin.Context) {
 	modelName := c.Query("model_name")
 	channel, _ := strconv.Atoi(c.Query("channel"))
 	group := c.Query("group")
-	quotaNum, err := model.SumUsedQuota(logType, startTimestamp, endTimestamp, modelName, username, tokenName, channel, group)
+	source := strings.TrimSpace(c.Query("source"))
+	quotaNum, err := model.SumUsedQuota(logType, startTimestamp, endTimestamp, modelName, username, tokenName, channel, group, source)
 	if err != nil {
 		common.ApiError(c, err)
 		return
