@@ -8,6 +8,7 @@ import "github.com/QuantumNous/new-api/pluginkit"
 
 type (
 	Attachment             = pluginkit.Attachment
+	AudioDurationProbe     = pluginkit.AudioDurationProbe
 	AuthMeta               = pluginkit.AuthMeta
 	AuthorMeta             = pluginkit.AuthorMeta
 	BalanceResult          = pluginkit.BalanceResult
@@ -122,7 +123,9 @@ const (
 	MaxMediaTextChars        = pluginkit.MaxMediaTextChars
 	MaxMetaBaseURLLength     = pluginkit.MaxMetaBaseURLLength
 	MaxRejectedBodyBytes     = pluginkit.MaxRejectedBodyBytes
+	MaxTaskCharacters        = pluginkit.MaxTaskCharacters
 	ProtocolOpenAIImage      = pluginkit.ProtocolOpenAIImage
+	ProtocolOpenAISpeech     = pluginkit.ProtocolOpenAISpeech
 	ProviderConverter        = pluginkit.ProviderConverter
 	ReplyHook                = pluginkit.ReplyHook
 	ReportHook               = pluginkit.ReportHook
@@ -174,6 +177,7 @@ var (
 	SupportsHostProtocol        = pluginkit.SupportsHostProtocol
 	UTF16Len                    = pluginkit.UTF16Len
 	UsesSubmitEventDelta        = pluginkit.UsesSubmitEventDelta
+	ValidArtifactKey            = pluginkit.ValidArtifactKey
 	ValidPluginKey              = pluginkit.ValidPluginKey
 	ValidateIconImage           = pluginkit.ValidateIconImage
 	ValidateJSONPath            = pluginkit.ValidateJSONPath
@@ -181,5 +185,6 @@ var (
 	ValidateRequestURL          = pluginkit.ValidateRequestURL
 	ValidateServiceURL          = pluginkit.ValidateServiceURL
 	ValidateV1Meta              = pluginkit.ValidateV1Meta
+	WithAudioDurationProbe      = pluginkit.WithAudioDurationProbe
 	WithFetcher                 = pluginkit.WithFetcher
 )

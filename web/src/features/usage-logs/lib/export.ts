@@ -19,7 +19,12 @@ For commercial licensing, please contact support@quantumnous.com
 import { formatLogQuota, formatTimestampToDate } from '@/lib/format'
 
 import type { UsageLog } from '../data/schema'
-import { logTokenName, parseLogOther, renderLogContent } from './format'
+import {
+  formatLogSource,
+  logTokenName,
+  parseLogOther,
+  renderLogContent,
+} from './format'
 import {
   getLogTypeConfig,
   isDisplayableLogType,
@@ -38,6 +43,7 @@ export function getLogCsvHeader(isAdmin: boolean, t: Translate): string[] {
     t('Type'),
     ...(isAdmin ? [t('User')] : []),
     t('Token'),
+    t('Source'),
     t('Group'),
     t('Model'),
     ...(isAdmin ? [t('Channel')] : []),
@@ -78,6 +84,7 @@ export function getLogCsvRow(
     t(getLogTypeConfig(log.type).label),
     ...(isAdmin ? [log.username ?? ''] : []),
     logTokenName(log, t),
+    formatLogSource(log, t),
     log.group ?? '',
     log.model_name ?? '',
     ...(isAdmin ? [channel] : []),

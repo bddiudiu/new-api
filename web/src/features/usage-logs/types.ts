@@ -53,6 +53,7 @@ export interface CommonLogFilters extends CommonFilters {
   model?: string
   token?: string
   group?: string
+  source?: string
   username?: string
   requestId?: string
   upstreamRequestId?: string
@@ -210,6 +211,9 @@ export interface LogOtherData {
     usage_billing_path?: UsageBillingPath | string
     channel_affinity?: ChannelAffinityInfo
     // Top-up audit fields (type=1, admin only)
+    source?: string
+    redemption_id?: number
+    request_ip?: string
     payment_method?: string
     callback_payment_method?: string
     caller_ip?: string
@@ -527,6 +531,7 @@ export interface GetLogsParams {
   end_timestamp?: number
   channel?: number
   group?: string
+  source?: string
   request_id?: string
   upstream_request_id?: string
 }
@@ -551,6 +556,7 @@ export interface GetLogStatsParams {
   end_timestamp?: number
   channel?: number
   group?: string
+  source?: string
   request_id?: string
   upstream_request_id?: string
 }

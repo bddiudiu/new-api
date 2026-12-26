@@ -1,10 +1,13 @@
 package controller
 
 import (
+	"encoding/json"
 	"net/http"
 	"strconv"
+	"strings"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/i18n"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/service"
@@ -12,6 +15,59 @@ import (
 
 	"github.com/gin-gonic/gin"
 )
+
+type RecordLogWithQuotaRequest struct {
+	UserId  int    `json:"user_id"`
+	LogType int    `json:"log_type"`
+	Quota   int    `json:"quota"`
+	Content string `json:"content"`
+	Source  string `json:"source"`
+	Other   string `json:"other"`
+}
+
+func RecordLogWithQuota(c *gin.Context) {
+	var req RecordLogWithQuotaRequest
+	if err := common.DecodeJson(c.Request.Body, &req); err != nil {
+		common.ApiErrorT(c, "Invalid parameters")
+		return
+	}
+	req.Content = strings.TrimSpace(req.Content)
+	req.Other = strings.TrimSpace(req.Other)
+	if req.UserId <= 0 || req.LogType < model.LogTypeTopup || req.LogType > model.LogTypeVoice || req.Content == "" {
+		common.ApiErrorT(c, "Invalid parameters")
+		return
+	}
+	// Non-consumption entries may describe signed wallet adjustments. A usage
+	// entry must never lower the reported consumption through a negative charge.
+	if req.Quota < -common.MaxWalletQuota || common.ValidateWalletQuota(req.Quota) != nil || (model.IsQuotaConsumeLogType(req.LogType) && req.Quota < 0) {
+		common.ApiErrorT(c, "Invalid parameters")
+		return
+	}
+	if req.Other != "" {
+		var other map[string]json.RawMessage
+		if err := common.UnmarshalJsonStr(req.Other, &other); err != nil || other == nil {
+			common.ApiErrorT(c, "Invalid parameters")
+			return
+		}
+	}
+	if req.LogType == model.LogTypeConsume && !common.LogConsumeEnabled {
+		common.ApiErrorT(c, "Consumption logging is disabled")
+		return
+	}
+	explicitSource := strings.TrimSpace(req.Source)
+	if c.Request != nil {
+		if explicitSource == "" {
+			explicitSource = c.Request.Header.Get(operation_setting.LogSourceHeader)
+		}
+		c.Request.Header.Del(operation_setting.LogSourceHeader)
+	}
+	common.SetContextKey(c, constant.ContextKeyRequestSource, operation_setting.ResolveLogSource(explicitSource))
+	if err := model.RecordLogWithQuota(req.UserId, req.LogType, req.Quota, req.Content, req.Other, c); err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	common.ApiSuccess(c, nil)
+}
 
 // logFilterFromQuery reads the log search shared by the log list and the log
 // export. Username and channel are read only for administrators.
@@ -26,6 +82,7 @@ func logFilterFromQuery(c *gin.Context, admin bool) model.LogFilter {
 		ModelName:         c.Query("model_name"),
 		TokenName:         c.Query("token_name"),
 		Group:             c.Query("group"),
+		Source:            strings.TrimSpace(c.Query("source")),
 		RequestId:         c.Query("request_id"),
 		UpstreamRequestId: c.Query("upstream_request_id"),
 	}
@@ -206,7 +263,8 @@ func GetLogsStat(c *gin.Context) {
 	modelName := c.Query("model_name")
 	channel, _ := strconv.Atoi(c.Query("channel"))
 	group := c.Query("group")
-	stat, err := model.SumUsedQuota(logType, startTimestamp, endTimestamp, modelName, username, tokenName, channel, group)
+	source := strings.TrimSpace(c.Query("source"))
+	stat, err := model.SumUsedQuota(logType, startTimestamp, endTimestamp, modelName, username, tokenName, channel, group, source)
 	if err != nil {
 		common.ApiError(c, err)
 		return
@@ -238,7 +296,8 @@ func GetLogsSelfStat(c *gin.Context) {
 	modelName := c.Query("model_name")
 	channel, _ := strconv.Atoi(c.Query("channel"))
 	group := c.Query("group")
-	stat, err := model.SumUserUsedQuota(c.GetInt("id"), startTimestamp, endTimestamp, modelName, tokenName, channel, group)
+	source := strings.TrimSpace(c.Query("source"))
+	stat, err := model.SumUserUsedQuota(c.GetInt("id"), startTimestamp, endTimestamp, modelName, tokenName, channel, group, source)
 	if err != nil {
 		common.ApiError(c, err)
 		return

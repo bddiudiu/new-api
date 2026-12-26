@@ -32,6 +32,7 @@ import {
   DISPLAYABLE_LOG_TYPES,
   TIMING_LOG_TYPES,
   EMPTY_FAILURE_LOG_DISPLAY,
+  SOURCE_TRACKED_LOG_TYPES,
 } from '../constants'
 import type {
   LogOtherData,
@@ -60,6 +61,13 @@ export function isDisplayableLogType(type: number): boolean {
  */
 export function isTimingLogType(type: number): boolean {
   return (TIMING_LOG_TYPES as readonly number[]).includes(type)
+}
+
+/**
+ * Check if log type tracks and displays client source
+ */
+export function isSourceTrackedLogType(type: number): boolean {
+  return (SOURCE_TRACKED_LOG_TYPES as readonly number[]).includes(type)
 }
 
 /**
@@ -194,6 +202,7 @@ export function buildApiParams(config: {
     ...(searchParams.model ? { model_name: String(searchParams.model) } : {}),
     ...(searchParams.token ? { token_name: String(searchParams.token) } : {}),
     ...(searchParams.group ? { group: String(searchParams.group) } : {}),
+    ...(searchParams.source ? { source: String(searchParams.source) } : {}),
     ...(isAdmin && searchParams.channel
       ? { channel: Number(searchParams.channel) || 0 }
       : {}),
@@ -226,6 +235,9 @@ export function buildApiParams(config: {
           break
         case 'group':
           params.group = String(value)
+          break
+        case 'source':
+          params.source = String(value)
           break
         case 'channel':
           if (isAdmin) params.channel = Number(value) || 0

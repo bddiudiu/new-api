@@ -5,11 +5,13 @@ import (
 	"fmt"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/i18n"
 	"github.com/QuantumNous/new-api/middleware"
 	"github.com/QuantumNous/new-api/model"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	"github.com/QuantumNous/new-api/relaykit/types"
+	"github.com/QuantumNous/new-api/setting/operation_setting"
 
 	"github.com/gin-gonic/gin"
 )
@@ -53,6 +55,10 @@ func Playground(c *gin.Context) {
 		Group:  relayInfo.UsingGroup,
 	}
 	_ = middleware.SetupContextForToken(c, tempToken)
+	if c.Request != nil {
+		c.Request.Header.Del(operation_setting.LogSourceHeader)
+	}
+	common.SetContextKey(c, constant.ContextKeyRequestSource, operation_setting.LogSourcePlayground)
 
 	Relay(c, types.RelayFormatOpenAI)
 }

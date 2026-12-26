@@ -484,6 +484,8 @@ func (field UsageFieldSchema) NumberLimit() int {
 	switch field.Unit {
 	case "count":
 		return MaxUsageCount
+	case "character":
+		return MaxTaskCharacters
 	case "token", "credit":
 		return MaxUsageQuota
 	case "second":
@@ -1781,8 +1783,8 @@ func validateUsageFieldSchema(name string, field UsageFieldSchema) error {
 	if field.Type != "number" {
 		return fmt.Errorf("plugin meta usageSchema field %q type must be number or boolean", name)
 	}
-	if field.Unit != "second" && field.Unit != "count" && field.Unit != "token" && field.Unit != "credit" {
-		return fmt.Errorf("plugin meta usageSchema field %q unit must be second, count, token, or credit", name)
+	if field.Unit != "second" && field.Unit != "count" && field.Unit != "token" && field.Unit != "credit" && field.Unit != "character" {
+		return fmt.Errorf("plugin meta usageSchema field %q unit must be second, count, token, credit, or character", name)
 	}
 	return nil
 }
@@ -1904,6 +1906,9 @@ func validateUsageExampleValue(value any, field UsageFieldSchema) error {
 	}
 	if math.IsNaN(number) || math.IsInf(number, 0) || number < 0 {
 		return fmt.Errorf("must be a finite non-negative number")
+	}
+	if field.Unit == "character" && math.Trunc(number) != number {
+		return fmt.Errorf("must be an integer")
 	}
 	if number > float64(field.NumberLimit()) {
 		return fmt.Errorf("exceeds the host limit")

@@ -6,11 +6,13 @@ import (
 	"net/http/httptest"
 	"os"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
+	"github.com/QuantumNous/new-api/middleware"
 	"github.com/QuantumNous/new-api/model"
 	perfmetrics "github.com/QuantumNous/new-api/pkg/perf_metrics"
 	"github.com/QuantumNous/new-api/relaykit/dto"
@@ -444,6 +446,85 @@ func TestGetUserModelsExpandsAutoGroupsInConfiguredOrder(t *testing.T) {
 	require.Len(t, models, 3)
 	assert.ElementsMatch(t, []string{"zz-vip-model", "zz-shared-model"}, models[:2])
 	assert.Equal(t, "zz-default-model", models[2])
+}
+
+func TestListModelsZhanAIModelSquareVisibility(t *testing.T) {
+	withSelfUseModeDisabled(t)
+	for _, dialect := range []struct{ kind, env string }{{"sqlite", ""}, {"mysql", "TEST_MYSQL_DSN"}, {"postgres", "TEST_POSTGRES_DSN"}} {
+		t.Run(dialect.kind, func(t *testing.T) {
+			if dialect.env != "" && os.Getenv(dialect.env) == "" {
+				t.Skip("set " + dialect.env + " to run this database")
+			}
+			db := modelManagementDB(t, dialect.kind, os.Getenv(dialect.env))
+			require.NoError(t, db.AutoMigrate(&model.Token{}, &model.SystemTask{}))
+			require.NoError(t, ratio_setting.UpdateModelRatioByJSONString(`{"studio-pick":1,"studio-hidden":1,"outside-token":1}`))
+			user := model.User{Username: "square-user", Group: "square-member", Status: common.UserStatusEnabled, Quota: 100}
+			require.NoError(t, db.Create(&user).Error)
+			token := model.Token{
+				UserId:             user.Id,
+				Key:                "squarelisttestkey",
+				Status:             common.TokenStatusEnabled,
+				UnlimitedQuota:     true,
+				ExpiredTime:        -1,
+				ModelLimitsEnabled: true,
+				ModelLimits:        "studio-pick,studio-hidden,unpriced",
+			}
+			require.NoError(t, db.Create(&token).Error)
+			for _, name := range []string{"studio-pick", "studio-hidden", "outside-token", "unpriced"} {
+				require.NoError(t, db.Create(&model.Ability{Model: name, Group: user.Group, ChannelId: 1, Enabled: true}).Error)
+			}
+			// An exact listing overrides a hidden prefix, just as on /api/pricing.
+			hidden := model.Model{ModelName: "studio-", NameRule: model.NameRulePrefix, Status: 0}
+			pick := model.Model{ModelName: "studio-pick", Status: 1}
+			require.NoError(t, hidden.Insert())
+			require.NoError(t, pick.Insert())
+			model.InvalidatePricingCache()
+			t.Cleanup(model.InvalidatePricingCache)
+
+			router := gin.New()
+			router.GET("/v1/models", middleware.TokenAuth(), func(c *gin.Context) {
+				ListModels(c, constant.ChannelTypeOpenAI)
+			})
+			list := func(source, query string) map[string]struct{} {
+				t.Helper()
+				req := httptest.NewRequest(http.MethodGet, "/v1/models"+query, nil)
+				req.Header.Set("Authorization", "Bearer sk-"+token.Key)
+				if source != "" {
+					req.Header.Set("X-App-Source", source)
+				}
+				recorder := httptest.NewRecorder()
+				router.ServeHTTP(recorder, req)
+				return decodeListModelsResponse(t, recorder)
+			}
+			thirdParty := map[string]struct{}{"studio-pick": {}, "studio-hidden": {}}
+			studio := map[string]struct{}{"studio-pick": {}}
+			assert.Equal(t, studio, list("zhan_ai", ""))
+			assert.Equal(t, studio, list("", "?app_source=zhan_ai"))
+			assert.Equal(t, thirdParty, list("", ""))
+			assert.Equal(t, thirdParty, list("unknown", ""))
+			assert.Equal(t, thirdParty, list("third_party", "?app_source=zhan_ai"))
+
+			// Invalidating the cache while reading must not expose a partial catalog.
+			var invalidation sync.WaitGroup
+			invalidation.Go(model.InvalidatePricingCache)
+			got := list("zhan_ai", "")
+			invalidation.Wait()
+			assert.Equal(t, studio, got)
+
+			for _, status := range []int{0, 1} {
+				var result struct{ Success bool }
+				modelManagementRequest(t, UpdateModelMeta, http.MethodPut, "/api/models/?status_only=true",
+					map[string]int{"id": pick.Id, "status": status}, &result)
+				require.True(t, result.Success)
+				if status == 0 {
+					assert.Empty(t, list("zhan_ai", ""))
+				} else {
+					assert.Equal(t, studio, list("zhan_ai", ""))
+				}
+				assert.Equal(t, thirdParty, list("", ""))
+			}
+		})
+	}
 }
 
 func TestListModelsIncludesTieredBillingModel(t *testing.T) {

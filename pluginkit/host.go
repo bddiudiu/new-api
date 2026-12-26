@@ -60,6 +60,7 @@ const (
 	MaxUsageCount            = dto.MaxImageN
 	MaxUsageQuota            = math.MaxInt32
 	MaxAggregateUsageSeconds = 12 * 60 * 60 * MaxUsageCount
+	MaxTaskCharacters        = 2_000_000
 )
 
 // Host is what the gateway running the plugins sets for all of them. A zero

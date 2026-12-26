@@ -2,12 +2,14 @@ package model
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/logger"
+	"github.com/QuantumNous/new-api/setting/operation_setting"
 	"github.com/QuantumNous/new-api/types"
 
 	"github.com/gin-gonic/gin"
@@ -76,20 +78,98 @@ type Log struct {
 	Ip                string `json:"ip" gorm:"index;default:''"`
 	RequestId         string `json:"request_id,omitempty" gorm:"type:varchar(64);index:idx_logs_request_id;default:''"`
 	UpstreamRequestId string `json:"upstream_request_id,omitempty" gorm:"type:varchar(128);index:idx_logs_upstream_request_id;default:''"`
+	Source            string `json:"source" gorm:"type:varchar(64);index:idx_logs_source;default:''"`
 	Other             string `json:"other"`
 }
 
 // don't use iota, avoid change log type value
 const (
-	LogTypeUnknown = 0
-	LogTypeTopup   = 1
-	LogTypeConsume = 2
-	LogTypeManage  = 3
-	LogTypeSystem  = 4
-	LogTypeError   = 5
-	LogTypeRefund  = 6
-	LogTypeLogin   = 7
+	LogTypeUnknown     = 0
+	LogTypeTopup       = 1
+	LogTypeConsume     = 2
+	LogTypeManage      = 3
+	LogTypeSystem      = 4
+	LogTypeError       = 5
+	LogTypeRefund      = 6
+	LogTypeLogin       = 7
+	LogTypeMeeting     = 8
+	LogTypeActive      = 9
+	LogTypeUnlock      = 10
+	LogTypeCheckin     = 11
+	LogTypeQuotaExpiry = 12
+	LogTypeVoice       = 13
 )
+
+var quotaConsumeLogTypes = []int{LogTypeConsume, LogTypeMeeting, LogTypeUnlock, LogTypeVoice}
+
+var sourceTrackedLogTypes = []int{
+	LogTypeConsume,
+	LogTypeError,
+	LogTypeRefund,
+	LogTypeMeeting,
+	LogTypeUnlock,
+	LogTypeVoice,
+}
+
+func IsQuotaConsumeLogType(logType int) bool {
+	return slices.Contains(quotaConsumeLogTypes, logType)
+}
+
+func IsSourceTrackedLogType(logType int) bool {
+	return slices.Contains(sourceTrackedLogTypes, logType)
+}
+
+func resolveRequestLogSource(c *gin.Context, explicit string) string {
+	if explicit == "" && c != nil {
+		if preset := c.GetString(string(constant.ContextKeyRequestSource)); preset != "" {
+			return preset
+		}
+	}
+	if explicit == "" && c != nil {
+		if c.Request != nil {
+			explicit = c.Request.Header.Get(operation_setting.LogSourceHeader)
+		}
+		if explicit == "" {
+			explicit = c.Query("app_source")
+		}
+	}
+	return operation_setting.ResolveLogSource(explicit)
+}
+
+func ensureLogSource(log *Log) {
+	if log == nil {
+		return
+	}
+	if !IsSourceTrackedLogType(log.Type) {
+		log.Source = ""
+		return
+	}
+	trimmed := strings.TrimSpace(log.Source)
+	if trimmed == operation_setting.LogSourcePlayground {
+		log.Source = operation_setting.LogSourcePlayground
+		return
+	}
+	log.Source = operation_setting.ResolveLogSource(trimmed)
+}
+
+func normalizeLogSource(log *Log) {
+	if log != nil && IsSourceTrackedLogType(log.Type) && log.Source == "" {
+		log.Source = operation_setting.LogSourceThirdParty
+	}
+}
+
+func applyLogSourceFilter(tx *gorm.DB, prefix string, source string) *gorm.DB {
+	source = strings.TrimSpace(source)
+	if source == "" {
+		return tx
+	}
+	sourceCol := prefix + "source"
+	typeCol := prefix + "type"
+	if source == operation_setting.LogSourceThirdParty {
+		return tx.Where("("+sourceCol+" = ? OR ("+sourceCol+" = '' AND "+typeCol+" IN ?))", operation_setting.LogSourceThirdParty, sourceTrackedLogTypes)
+	}
+	return tx.Where(sourceCol+" = ?", source)
+}
 
 func ensureLogRequestId(log *Log) {
 	if log != nil && log.RequestId == "" {
@@ -99,6 +179,7 @@ func ensureLogRequestId(log *Log) {
 
 func createLog(log *Log) error {
 	ensureLogRequestId(log)
+	ensureLogSource(log)
 	return LOG_DB.Create(log).Error
 }
 
@@ -137,6 +218,7 @@ func FormatRootLogs(logs []*Log) {
 }
 
 func (log *Log) formatForViewer(visibility logOtherVisibility) {
+	normalizeLogSource(log)
 	if log.Type == LogTypeError || log.Type == LogTypeRefund {
 		log.Content = common.PublicErrorText(log.Content)
 	}
@@ -171,6 +253,36 @@ func RecordLog(userId int, logType int, content *common.Message) {
 	if err != nil {
 		common.SysLog(common.LogText("failed to record log: %s", err.Error()))
 	}
+}
+
+// RecordLogWithQuota records business usage without changing the user's wallet.
+func RecordLogWithQuota(userId, logType, quota int, content, other string, request ...*gin.Context) error {
+	if logType == LogTypeConsume && !common.LogConsumeEnabled {
+		return nil
+	}
+	user, err := GetUserById(userId, false)
+	if err != nil {
+		return err
+	}
+	var reqCtx *gin.Context
+	if len(request) > 0 && request[0] != nil {
+		reqCtx = request[0]
+	}
+	log := &Log{
+		UserId:    user.Id,
+		Username:  user.Username,
+		Group:     user.Group,
+		CreatedAt: common.GetTimestamp(),
+		Type:      logType,
+		Quota:     quota,
+		Content:   content,
+		Source:    resolveRequestLogSource(reqCtx, ""),
+		Other:     formatLogOtherJSON(other, logOtherVisibilityRoot),
+	}
+	if reqCtx != nil {
+		log.RequestId = reqCtx.GetString(common.RequestIdKey)
+	}
+	return createLog(log)
 }
 
 // RecordLogWithAdminInfo stores operator metadata under other.admin_info and
@@ -261,22 +373,26 @@ func RecordTopupLog(userId int, content *common.Message, callerIp string, paymen
 	username, _ := GetUsernameById(userId, false)
 	other := NewLogOther()
 	other.MergeAdmin(map[string]any{
-		"server_ip":               common.GetIp(),
-		"node_name":               common.NodeName,
 		"caller_ip":               callerIp,
 		"payment_method":          paymentMethod,
 		"callback_payment_method": callbackPaymentMethod,
-		"version":                 common.Version,
 	})
-	log := &Log{
-		UserId:    userId,
-		Username:  username,
-		CreatedAt: common.GetTimestamp(),
-		Type:      LogTypeTopup,
-		Content:   other.setContent([]*common.Message{content}),
-		Ip:        callerIp,
-		Other:     other.JSONString(),
-	}
+	recordTopupLog(&Log{UserId: userId, Username: username}, content, callerIp, other)
+}
+
+// recordTopupLog shares server metadata across payment and redemption top-ups;
+// callers supply only the audit fields applicable to their source.
+func recordTopupLog(log *Log, content *common.Message, callerIp string, other *LogOther) {
+	other.MergeAdmin(map[string]any{
+		"server_ip": common.GetIp(),
+		"node_name": common.NodeName,
+		"version":   common.Version,
+	})
+	log.CreatedAt = common.GetTimestamp()
+	log.Type = LogTypeTopup
+	log.Content = other.setContent([]*common.Message{content})
+	log.Ip = callerIp
+	log.Other = other.JSONString()
 	err := createLog(log)
 	if err != nil {
 		common.SysLog(common.LogText("failed to record topup log: %s", err.Error()))
@@ -321,6 +437,7 @@ func RecordErrorLog(c *gin.Context, userId int, channelId int, modelName string,
 		}(),
 		RequestId:         requestId,
 		UpstreamRequestId: upstreamRequestId,
+		Source:            resolveRequestLogSource(c, ""),
 		Other:             otherStr,
 	}
 	err := createLog(log)
@@ -341,10 +458,12 @@ type RecordConsumeLogParams struct {
 	UseTimeSeconds   int               `json:"use_time_seconds"`
 	IsStream         bool              `json:"is_stream"`
 	Group            string            `json:"group"`
+	Source           string            `json:"source,omitempty"`
 	Other            *LogOther         `json:"other"`
 }
 
 func RecordConsumeLog(c *gin.Context, userId int, params RecordConsumeLogParams) {
+	params.Source = resolveRequestLogSource(c, params.Source)
 	// Request plugin report hooks read what the request settled, whether or
 	// not consume logs are kept.
 	common.SetContextKey(c, constant.ContextKeyConsumeLog, &params)
@@ -390,6 +509,7 @@ func RecordConsumeLog(c *gin.Context, userId int, params RecordConsumeLogParams)
 		}(),
 		RequestId:         requestId,
 		UpstreamRequestId: upstreamRequestId,
+		Source:            params.Source,
 		Other:             otherStr,
 	}
 	err := createLog(log)
@@ -430,6 +550,7 @@ type RecordTaskBillingLogParams struct {
 	Quota     int
 	TokenId   int
 	Group     string
+	Source    string
 	Other     *LogOther
 	NodeName  string // 任务发起节点；为空时回退当前节点
 }
@@ -459,6 +580,7 @@ func RecordTaskBillingLog(params RecordTaskBillingLogParams) {
 		ChannelId: params.ChannelId,
 		TokenId:   params.TokenId,
 		Group:     params.Group,
+		Source:    params.Source,
 		Other:     other.JSONString(),
 	}
 	err := createLog(log)
@@ -495,6 +617,7 @@ type LogFilter struct {
 	TokenName         string
 	Channel           int
 	Group             string
+	Source            string
 	RequestId         string
 	UpstreamRequestId string
 }
@@ -531,6 +654,7 @@ func (f LogFilter) apply(tx *gorm.DB) (*gorm.DB, error) {
 	if f.Group != "" {
 		tx = tx.Where("logs."+logGroupCol+" = ?", f.Group)
 	}
+	tx = applyLogSourceFilter(tx, "logs.", f.Source)
 	return tx, nil
 }
 
@@ -593,6 +717,9 @@ func GetAllLogs(filter LogFilter, startIdx int, num int) (logs []*Log, total int
 		for i := range logs {
 			logs[i].ChannelName = channelMap[logs[i].ChannelId]
 		}
+	}
+	for i := range logs {
+		normalizeLogSource(logs[i])
 	}
 
 	return logs, total, err
@@ -700,24 +827,27 @@ type Stat struct {
 	Tpm   int `json:"tpm"`
 }
 
-func SumUsedQuota(logType int, startTimestamp int64, endTimestamp int64, modelName string, username string, tokenName string, channel int, group string) (stat Stat, err error) {
+func SumUsedQuota(logType int, startTimestamp int64, endTimestamp int64, modelName string, username string, tokenName string, channel int, group string, source ...string) (stat Stat, err error) {
 	logs, err := applyExplicitLogTextFilter(LOG_DB, "logs.username", username)
 	if err != nil {
 		return stat, err
 	}
-	return sumUsedQuota(logs, startTimestamp, endTimestamp, modelName, tokenName, channel, group)
+	return sumUsedQuota(logs, startTimestamp, endTimestamp, modelName, tokenName, channel, group, source...)
 }
 
-func SumUserUsedQuota(userId int, startTimestamp, endTimestamp int64, modelName, tokenName string, channel int, group string) (Stat, error) {
+func SumUserUsedQuota(userId int, startTimestamp, endTimestamp int64, modelName, tokenName string, channel int, group string, source ...string) (Stat, error) {
 	if userId <= 0 {
 		return Stat{}, common.NewMessage("Invalid user ID")
 	}
-	return sumUsedQuota(LOG_DB.Where("logs.user_id = ?", userId), startTimestamp, endTimestamp, modelName, tokenName, channel, group)
+	return sumUsedQuota(LOG_DB.Where("logs.user_id = ?", userId), startTimestamp, endTimestamp, modelName, tokenName, channel, group, source...)
 }
 
-func sumUsedQuota(logs *gorm.DB, startTimestamp, endTimestamp int64, modelName, tokenName string, channel int, group string) (stat Stat, err error) {
-	filter := LogFilter{Type: LogTypeConsume, ModelName: modelName, TokenName: tokenName, Channel: channel, Group: group}
-	logs, err = filter.apply(logs.Table("logs"))
+func sumUsedQuota(logs *gorm.DB, startTimestamp, endTimestamp int64, modelName, tokenName string, channel int, group string, source ...string) (stat Stat, err error) {
+	filter := LogFilter{ModelName: modelName, TokenName: tokenName, Channel: channel, Group: group}
+	if len(source) > 0 {
+		filter.Source = source[0]
+	}
+	logs, err = filter.apply(logs.Table("logs").Where("logs.type IN ?", quotaConsumeLogTypes))
 	if err != nil {
 		return stat, err
 	}
@@ -767,7 +897,7 @@ func SumUsedToken(logType int, startTimestamp int64, endTimestamp int64, modelNa
 	if modelName != "" {
 		tx = tx.Where("model_name = ?", modelName)
 	}
-	tx.Where("type = ?", LogTypeConsume).Scan(&token)
+	tx.Where("type IN ?", quotaConsumeLogTypes).Scan(&token)
 	return token
 }
 

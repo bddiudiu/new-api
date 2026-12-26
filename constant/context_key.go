@@ -91,4 +91,7 @@ const (
 	ContextKeyTokenAuditParams ContextKey = "token_audit_params"
 	// ContextKeyTokenAuditSucceeded disambiguates token responses that exceed the audit buffer.
 	ContextKeyTokenAuditSucceeded ContextKey = "token_audit_succeeded"
+
+	// ContextKeyRequestSource stores the normalized client source recorded on usage logs.
+	ContextKeyRequestSource ContextKey = "request_source"
 )

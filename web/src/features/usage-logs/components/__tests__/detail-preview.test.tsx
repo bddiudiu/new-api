@@ -17,16 +17,13 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import {
-  flexRender,
-  getCoreRowModel,
-  useReactTable,
-} from '@tanstack/react-table'
+import { flexRender } from '@tanstack/react-table'
 import { act, fireEvent, render, screen, within } from '@testing-library/react'
 import { createInstance } from 'i18next'
 import { I18nextProvider } from 'react-i18next'
 import { afterAll, afterEach, beforeEach, expect, test, vi } from 'vitest'
 
+import { useDataTable } from '@/components/data-table'
 import en from '@/i18n/locales/en.json'
 import zh from '@/i18n/locales/zh.json'
 import {
@@ -48,7 +45,7 @@ vi.hoisted(() => {
 })
 afterAll(() => vi.unstubAllGlobals())
 
-function makeLog(other: LogOtherData, type = 2): UsageLog {
+function makeLog(other: LogOtherData, type = 2, source = ''): UsageLog {
   return {
     id: 1,
     user_id: 1,
@@ -69,6 +66,7 @@ function makeLog(other: LogOtherData, type = 2): UsageLog {
     group: 'default',
     ip: '',
     other: JSON.stringify(other),
+    source,
     request_id: 'req-1',
     upstream_request_id: '',
   }
@@ -78,11 +76,13 @@ function DetailPreview(props: {
   other: LogOtherData
   isAdmin: boolean
   type?: number
+  source?: string
 }) {
-  const table = useReactTable({
-    data: [makeLog(props.other, props.type)],
+  const { table } = useDataTable({
+    data: [makeLog(props.other, props.type, props.source)],
     columns: useCommonLogsColumns(props.isAdmin, false),
-    getCoreRowModel: getCoreRowModel(),
+    manualPagination: true,
+    manualFiltering: true,
   })
   const cell = table
     .getRowModel()
@@ -121,11 +121,21 @@ afterEach(() => {
   client.clear()
   useSystemConfigStore.getState().setConfig(previousConfig)
 })
-function renderPreview(other: LogOtherData, isAdmin = true, type?: number) {
+function renderPreview(
+  other: LogOtherData,
+  isAdmin = true,
+  type?: number,
+  source?: string
+) {
   render(
     <I18nextProvider i18n={i18n}>
       <QueryClientProvider client={client}>
-        <DetailPreview other={other} isAdmin={isAdmin} type={type} />
+        <DetailPreview
+          other={other}
+          isAdmin={isAdmin}
+          type={type}
+          source={source}
+        />
       </QueryClientProvider>
     </I18nextProvider>
   )
@@ -501,3 +511,32 @@ test.each(['missing schema', 'unsupported expression', 'unknown tier'])(
     )
   }
 )
+
+test('shows Third-party App by default in details dialog for tracked logs without explicit source', async () => {
+  const preview = renderPreview({ model_price: 0.25 }, true, 2)
+  fireEvent.click(preview)
+  const dialog = await screen.findByRole('dialog')
+  expect(within(dialog).getByText('Source')).toBeVisible()
+  expect(within(dialog).getByText('Third-party App')).toBeVisible()
+})
+
+test('shows explicit custom source in details dialog for tracked logs', async () => {
+  const preview = renderPreview({ model_price: 0.25 }, true, 2, 'zhan_ai')
+  fireEvent.click(preview)
+  const dialog = await screen.findByRole('dialog')
+  expect(within(dialog).getByText('Source')).toBeVisible()
+  expect(within(dialog).getByText('zhan_ai')).toBeVisible()
+})
+
+test('does not show Third-party App in details dialog for non-tracked log types', async () => {
+  const preview = renderPreview(
+    {
+      content_parts: [{ key: 'Topped up', params: {} }],
+    },
+    true,
+    1
+  )
+  fireEvent.click(preview)
+  const dialog = await screen.findByRole('dialog')
+  expect(within(dialog).queryByText('Third-party App')).toBeNull()
+})

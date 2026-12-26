@@ -24,7 +24,6 @@ import {
   createRouter,
   RouterProvider,
 } from '@tanstack/react-router'
-import { getCoreRowModel, useReactTable } from '@tanstack/react-table'
 import {
   cleanup,
   render,
@@ -35,16 +34,19 @@ import {
 import userEvent from '@testing-library/user-event'
 import { afterEach, expect, it, vi } from 'vitest'
 
+import { useDataTable } from '@/components/data-table'
 import { api } from '@/lib/api'
+import { Route as usageLogsRoute } from '@/routes/_authenticated/usage-logs/$section'
 
 import { CommonLogsFilterBar } from '../common-logs-filter-bar'
 import { UsageLogsProvider } from '../usage-logs-provider'
 
 function FilterFixture() {
-  const table = useReactTable({
+  const { table } = useDataTable({
     data: [],
     columns: [],
-    getCoreRowModel: getCoreRowModel(),
+    manualPagination: true,
+    manualFiltering: true,
   })
   return (
     <UsageLogsProvider>
@@ -66,7 +68,7 @@ async function renderFilter() {
     getParentRoute: () => auth,
     path: '/usage-logs/$section',
     component: FilterFixture,
-    validateSearch: (search: Record<string, unknown>) => search,
+    validateSearch: usageLogsRoute.options.validateSearch,
   })
   const router = createRouter({
     routeTree: root.addChildren([auth.addChildren([logs])]),
@@ -87,6 +89,34 @@ async function renderFilter() {
 afterEach(() => {
   cleanup()
   vi.restoreAllMocks()
+})
+
+it.each([
+  ['AI Meeting', '8'],
+  ['Activity', '9'],
+  ['Model Unlock', '10'],
+  ['Check-in', '11'],
+  ['Quota Expiry', '12'],
+  ['AI Voice', '13'],
+])('filters %s logs using the stable type value %s', async (label, value) => {
+  const router = await renderFilter()
+  await userEvent.click(screen.getByRole('combobox', { name: 'Type' }))
+  const option = screen.getByRole('option', { name: label })
+  expect(within(option).queryByText('Deprecated')).not.toBeInTheDocument()
+  await userEvent.click(option)
+  expect(screen.getByRole('combobox', { name: 'Type' })).toHaveTextContent(
+    label
+  )
+  await userEvent.click(screen.getByRole('button', { name: 'Search' }))
+  await waitFor(() =>
+    expect(router.state.location.search).toMatchObject({
+      type: [value],
+      page: 1,
+    })
+  )
+  expect(screen.getByRole('combobox', { name: 'Type' })).toHaveTextContent(
+    label
+  )
 })
 
 it('marks only retired log types as deprecated while keeping historical filters selectable', async () => {
@@ -127,4 +157,27 @@ it('marks only retired log types as deprecated while keeping historical filters 
   await waitFor(() =>
     expect(router.state.location.search).toMatchObject({ type: ['7'], page: 1 })
   )
+})
+
+it('keeps the source with a business log filter until reset', async () => {
+  const router = await renderFilter()
+  const user = userEvent.setup()
+  await user.click(screen.getByRole('combobox', { name: 'Type' }))
+  await user.click(screen.getByRole('option', { name: 'AI Voice' }))
+  await user.click(screen.getByRole('button', { name: 'Expand' }))
+  await user.click(screen.getByRole('combobox', { name: 'Source' }))
+  await user.click(screen.getByRole('option', { name: 'zhan_ai' }))
+  await user.click(screen.getByRole('button', { name: 'Search' }))
+  await waitFor(() =>
+    expect(router.state.location.search).toMatchObject({
+      type: ['13'],
+      source: 'zhan_ai',
+      page: 1,
+    })
+  )
+  await user.click(screen.getByRole('button', { name: 'Reset' }))
+  await waitFor(() => {
+    expect(router.state.location.search).toMatchObject({ type: ['0'] })
+    expect(router.state.location.search).not.toHaveProperty('source')
+  })
 })
