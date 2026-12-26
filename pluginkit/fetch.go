@@ -91,7 +91,6 @@ type runtimeCall struct {
 	fetchTime          time.Duration
 	fetchResponseBytes int64
 	mediaReadBytes     int
-	audioProbes        int
 }
 
 func (c *runtimeCall) release() {

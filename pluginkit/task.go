@@ -38,7 +38,6 @@ var ErrSubmitClientResponse = errors.New("parseSubmitResponse must not return cl
 // (buildSubmitRequest, buildQueryRequest, buildBatchQueryRequest,
 // buildContentRequest).
 type RequestDescriptor struct {
-	RefreshTask    bool              `json:"refreshTask"`
 	ResponseType   string            `json:"responseType"`
 	URL            string            `json:"url"`
 	Method         string            `json:"method"`
@@ -64,7 +63,6 @@ type RequestDescriptor struct {
 // JSON order returns it: decoded from the JSON.stringify text of the result,
 // with the body kept as that text.
 type orderedRequestDescriptor struct {
-	RefreshTask    bool              `json:"refreshTask"`
 	ResponseType   string            `json:"responseType"`
 	URL            string            `json:"url"`
 	Method         string            `json:"method"`
@@ -103,7 +101,6 @@ func (p *LoadedPlugin) CallRequestDescriptor(ctx context.Context, hook string, a
 		return RequestDescriptor{}, err
 	}
 	descriptor := RequestDescriptor{
-		RefreshTask:  ordered.RefreshTask,
 		ResponseType: ordered.ResponseType, URL: ordered.URL, Method: ordered.Method, Headers: ordered.Headers,
 		Credentialless: ordered.Credentialless, Action: ordered.Action, Model: ordered.Model,
 		RewriteModel: ordered.RewriteModel, BodyType: ordered.BodyType, Parts: ordered.Parts,
@@ -140,8 +137,6 @@ type TaskResult struct {
 	// State is the JSON of the returned state; nil when the result has
 	// none, a null one or one that does not encode.
 	State json.RawMessage `json:"-"`
-	// TaskData is the JSON of the returned compact snapshot; nil when absent.
-	TaskData json.RawMessage `json:"-"`
 }
 
 // SubmitResponse is the upstream reply parseSubmitResponse reads.
@@ -217,15 +212,6 @@ func (p *LoadedPlugin) CallParseTaskResult(ctx context.Context, query map[string
 	var parsed TaskResult
 	if err = convertJSON(value, &parsed); err != nil {
 		return TaskResult{}, &ResultError{err: err}
-	}
-	if object, ok := value.(map[string]any); ok {
-		if data, present := object["taskData"]; present {
-			encoded, encodeErr := marshalJSON(data)
-			if encodeErr != nil || len(encoded) > MaxSubmitStateBytes {
-				return TaskResult{}, &ResultError{err: fmt.Errorf("plugin returned invalid or oversized task data")}
-			}
-			parsed.TaskData = encoded
-		}
 	}
 	parsed.State, _ = returnedState(value)
 	return parsed, nil
