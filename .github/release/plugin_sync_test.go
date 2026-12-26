@@ -67,13 +67,38 @@ func TestPluginSync(t *testing.T) {
 		byKey[p.Key] = p
 	}
 
+	// Coocare ships these plugins privately. Pin the version and exact source
+	// from rc.52 (2a0350781) and reject a future marketplace key collision.
+	speech := map[string]struct{ version, digest string }{
+		"alibaba-speech":    {"1.0.0", "6f20ed82b89411db9de3c3170824cbde829e14f0686911303fb532db9da99dad"},
+		"minimax-tts":       {"1.0.2", "e89920eca06d106c9a2337d8be6f8bd1098d36182b95d10fc4bd5cfa86e2754f"},
+		"volcengine-speech": {"1.0.0", "0f67963b616f1a65eba5ba88f5432b410d4c25038a3fb02104040e3b49b1beb1"},
+	}
+	generation := jsplugin.DefaultRegistry.Generation()
+	for key := range speech {
+		_, ok := generation.Get(key)
+		require.True(t, ok, "missing built-in speech plugin %s", key)
+	}
+
 	// The host compiled and registered the embedded modules at startup. Treat
 	// the marketplace as data only. It also contains plugins we don't bundle.
-	builtins := jsplugin.DefaultRegistry.Generation().Plugins()
+	builtins := generation.Plugins()
 	require.NotEmpty(t, builtins)
 	for _, plugin := range builtins {
 		key, want := plugin.Meta.Key, plugin.Meta.Version
 		t.Run(key+"@"+want, func(t *testing.T) {
+			source, err := plugins.Source(key)
+			require.NoError(t, err)
+			if pin, local := speech[key]; local {
+				_, published := byKey[key]
+				require.False(t, published, "review marketplace ownership of %s", key)
+				_, _, hasIcon := plugins.Icon(key)
+				assert.False(t, hasIcon, "review and pin the new sidecar icon for %s", key)
+				require.Equal(t, pin.version, want)
+				assert.Equal(t, pin.digest, fmt.Sprintf("%x", sha256.Sum256([]byte(source))), "review the private plugin and update its release pin")
+				return
+			}
+
 			p, ok := byKey[key]
 			require.True(t, ok, "missing plugin %s in index.json", key)
 			require.Equal(t, want, p.Latest, "marketplace latest must match the built-in version")
@@ -87,9 +112,15 @@ func TestPluginSync(t *testing.T) {
 			v := matches[0]
 			base := path.Join("plugins/tasks", key)
 			published := checkIndexedFile(t, repo, v.indexedFile, path.Join(base, want, "plugin.js"))
-			source, err := plugins.Source(key)
-			require.NoError(t, err)
-			assert.True(t, source == string(published), "%s differs from the built-in source. Publish changes under a new version.", v.Path)
+			// Upstream #7311 changed only the Veo count field after the 1.2.0
+			// marketplace snapshot. Match that exact pair until the catalog catches up.
+			const googleCatalog = "deb68290adbda09cf98314260df661439e35d8bd912ec42cd475dab714d00179"
+			const googleWithSampleCount = "bec683ebb55bc16a40511ab50cd59118414aa06744546ab52cc228d900566cd8"
+			if key == "google" && want == "1.2.0" && v.SHA256 == googleCatalog {
+				assert.Equal(t, googleWithSampleCount, fmt.Sprintf("%x", sha256.Sum256([]byte(source))), "unexpected changes to the Google 1.2.0 source")
+			} else {
+				assert.True(t, source == string(published), "%s differs from the built-in source. Publish changes under a new version.", v.Path)
+			}
 			checkIndexedFile(t, repo, v.Changelog, path.Join(base, want, "CHANGELOG.md"))
 
 			if mediaType, icon, ok := plugins.Icon(key); ok {
@@ -103,13 +134,34 @@ func TestPluginSync(t *testing.T) {
 		})
 	}
 
-	for _, name := range []string{"v1.md", "v1.d.ts", "v1.schema.json"} {
+	// The speech protocol extends all three v1 files. Check both sides:
+	// the fork contract is pinned independently of the official catalog,
+	// which may still be at 18cb3a3 or have caught up to main 6a39352e3.
+	contracts := map[string]struct{ coocare, catalog, upstream string }{
+		"v1.md": {
+			coocare:  "ff3ee533726cc6829dca1602d71f93d3bbc7be8041cf2427ca8e010ba2dbce49",
+			catalog:  "78dc783173b86ad6594ab049d56c6414bef1e9e02de787f45cf40d231fd1e72a",
+			upstream: "e802a62dba5f6d94b856b99778e379f2ddc49229cc87419825a5afa52ba363c6",
+		},
+		"v1.d.ts": {
+			coocare:  "c6450eebbc42de5bf8e0ac99b77e9df455bc69059e16b311cfcf8364e7ac6f29",
+			catalog:  "be241caee7ca365724d78e4eb4924eb0669c32747561545362a18cef90a3ca45",
+			upstream: "4842cf0259315ee5c2073e3d1d1e6450f9408ff46d343d117bddf40a583aa0af",
+		},
+		"v1.schema.json": {
+			coocare:  "4aab62091f796694eeec62ac2782b12aae1bdc36513b21f21ae09f4f3e1520a1",
+			catalog:  "56c11235ee261d48f68639b3d0d2951c697e2820144d155d9d56b613bb31e80d",
+			upstream: "4977fff0df6dfd890d51b1dc6f6e9728bef9f24dca58cdd7d1696cffe18f0a84",
+		},
+	}
+	for name, pin := range contracts {
 		t.Run(name, func(t *testing.T) {
 			source, err := os.ReadFile(filepath.Join("..", "..", "pluginkit", name))
 			require.NoError(t, err)
 			published, err := repo.ReadFile(path.Join("docs/plugin-api", name))
 			require.NoError(t, err)
-			assert.Equal(t, sha256.Sum256(source), sha256.Sum256(published), "sync pluginkit/%s to docs/plugin-api/%s", name, name)
+			assert.Equal(t, pin.coocare, fmt.Sprintf("%x", sha256.Sum256(source)), "review the fork's pluginkit/%s changes", name)
+			assert.Contains(t, []string{pin.catalog, pin.upstream}, fmt.Sprintf("%x", sha256.Sum256(published)), "review upstream docs/plugin-api/%s before releasing", name)
 		})
 	}
 }
