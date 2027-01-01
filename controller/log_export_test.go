@@ -167,9 +167,9 @@ func verifyLogStatsUserScope(t *testing.T) {
 	now := time.Now().Unix()
 	logs := []model.Log{
 		{UserId: 41, Username: "before-rename", Type: model.LogTypeConsume, CreatedAt: now - 300, Quota: 11},
-		{UserId: 41, Username: username, Type: model.LogTypeConsume, CreatedAt: now, Quota: 2, PromptTokens: 3, CompletionTokens: 4},
+		{UserId: 41, Username: username, Source: "zhan_ai", Type: model.LogTypeConsume, CreatedAt: now, Quota: 2, PromptTokens: 3, CompletionTokens: 4},
 		{UserId: 42, Username: "usage-team", Type: model.LogTypeConsume, CreatedAt: now - 300, Quota: 23},
-		{UserId: 42, Username: "usage-team", Type: model.LogTypeConsume, CreatedAt: now, Quota: 5, PromptTokens: 8, CompletionTokens: 2},
+		{UserId: 42, Username: "usage-team", Source: "zhan_ai", Type: model.LogTypeConsume, CreatedAt: now, Quota: 5, PromptTokens: 8, CompletionTokens: 2},
 	}
 	require.NoError(t, model.LOG_DB.Create(&logs).Error)
 
@@ -181,6 +181,15 @@ func verifyLogStatsUserScope(t *testing.T) {
 	own := callLogHandler(t, selfStat, 41, common.RoleCommonUser, historical)[0]
 	require.Equal(t, true, own["success"])
 	assert.Equal(t, map[string]any{"quota": 11.0, "rpm": 1.0, "tpm": 7.0}, own["data"])
+
+	// Source filtering must narrow both the quota and the current rates,
+	// without turning the user's name into a cross-account wildcard.
+	bySource := callLogHandler(t, selfStat, 41, common.RoleCommonUser, "source=zhan_ai&username=usage%25")[0]
+	require.Equal(t, true, bySource["success"])
+	assert.Equal(t, map[string]any{"quota": 2.0, "rpm": 1.0, "tpm": 7.0}, bySource["data"])
+	legacy := callLogHandler(t, selfStat, 41, common.RoleCommonUser, "source=third_party")[0]
+	require.Equal(t, true, legacy["success"])
+	assert.Equal(t, map[string]any{"quota": 11.0, "rpm": 0.0, "tpm": 0.0}, legacy["data"])
 
 	missingID := callLogHandler(t, selfStat, 0, common.RoleCommonUser, "")[0]
 	assert.Equal(t, false, missingID["success"])

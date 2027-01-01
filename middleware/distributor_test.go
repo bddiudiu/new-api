@@ -825,6 +825,10 @@ func TestTokenAuthStripsGeminiQueryKey(t *testing.T) {
 	var seenFlag bool
 	router := gin.New()
 	capture := func(c *gin.Context) {
+		assert.Empty(t, c.Query("key"), "handlers must not see credentials in the parsed query")
+		if c.Query("app_source") == "zhan_ai" {
+			assert.Equal(t, "zhan_ai", common.GetContextKeyString(c, constant.ContextKeyRequestSource))
+		}
 		seenQuery = c.Request.URL.RawQuery
 		seenRequestURI = c.Request.RequestURI
 		seenFlag = common.GetContextKeyBool(c, constant.ContextKeyGeminiQueryKey)
@@ -850,6 +854,15 @@ func TestTokenAuthStripsGeminiQueryKey(t *testing.T) {
 			wantStatus: http.StatusOK,
 			wantQuery:  "alt=sse",
 			wantReqURI: "/v1beta/models/gemini-2.5-flash:streamGenerateContent?alt=sse",
+			wantFlag:   true,
+		},
+		{
+			name:       "preserves app source without caching the query credential",
+			method:     http.MethodGet,
+			target:     "/v1/models?key=sk-" + rawKey + "&app_source=zhan_ai",
+			wantStatus: http.StatusOK,
+			wantQuery:  "app_source=zhan_ai",
+			wantReqURI: "/v1/models?app_source=zhan_ai",
 			wantFlag:   true,
 		},
 		{

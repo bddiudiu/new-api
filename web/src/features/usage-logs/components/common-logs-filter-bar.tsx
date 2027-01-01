@@ -44,7 +44,12 @@ import { useMediaQuery } from '@/hooks'
 import { getUserGroups } from '@/lib/api'
 import { requireServerSuccess } from '@/lib/server-error-message'
 
-import { LOG_TYPE_ALL_VALUE, LOG_TYPE_FILTERS } from '../constants'
+import {
+  LOG_SOURCE_ALL_VALUE,
+  LOG_SOURCE_FILTERS,
+  LOG_TYPE_ALL_VALUE,
+  LOG_TYPE_FILTERS,
+} from '../constants'
 import { buildSearchParams } from '../lib/filter'
 import { getDefaultTimeRange } from '../lib/utils'
 import type { CommonLogFilters } from '../types'
@@ -91,6 +96,7 @@ function buildSearchSourceKey(values: {
   model?: unknown
   token?: unknown
   group?: unknown
+  source?: unknown
   username?: unknown
   requestId?: unknown
   upstreamRequestId?: unknown
@@ -103,6 +109,7 @@ function buildSearchSourceKey(values: {
     values.model,
     values.token,
     values.group,
+    values.source,
     values.username,
     values.requestId,
     values.upstreamRequestId,
@@ -155,6 +162,7 @@ export function CommonLogsFilterBar<TData>(
       model: searchParams.model,
       token: searchParams.token,
       group: searchParams.group,
+      source: searchParams.source,
       username: searchParams.username,
       requestId: searchParams.requestId,
       upstreamRequestId: searchParams.upstreamRequestId,
@@ -169,6 +177,7 @@ export function CommonLogsFilterBar<TData>(
       model: searchParams.model || undefined,
       token: searchParams.token || undefined,
       group: searchParams.group || undefined,
+      source: searchParams.source || undefined,
       username: searchParams.username || undefined,
       requestId: searchParams.requestId || undefined,
       upstreamRequestId: searchParams.upstreamRequestId || undefined,
@@ -185,6 +194,7 @@ export function CommonLogsFilterBar<TData>(
     searchParams.model,
     searchParams.token,
     searchParams.group,
+    searchParams.source,
     searchParams.username,
     searchParams.requestId,
     searchParams.upstreamRequestId,
@@ -264,6 +274,7 @@ export function CommonLogsFilterBar<TData>(
 
   const hasExpandedFilters =
     !!filters.token ||
+    !!filters.source ||
     !!filters.username ||
     !!filters.channel ||
     !!filters.requestId ||
@@ -275,6 +286,7 @@ export function CommonLogsFilterBar<TData>(
 
   const expandedFilterCount = [
     filters.token,
+    filters.source,
     isAdmin ? filters.username : undefined,
     isAdmin ? filters.channel : undefined,
     filters.requestId,
@@ -292,6 +304,16 @@ export function CommonLogsFilterBar<TData>(
       })),
     [t]
   )
+  const sourceValue = filters.source || LOG_SOURCE_ALL_VALUE
+  const sourceItems = useMemo(
+    () =>
+      LOG_SOURCE_FILTERS.map((item) => ({
+        value: item.value,
+        label: item.value === 'zhan_ai' ? item.label : t(item.label),
+      })),
+    [t]
+  )
+  const selectedSource = sourceItems.find((item) => item.value === sourceValue)
   const selectedLogType = logTypeItems.find((type) => type.value === logType)
   const deprecatedTypeDescription = t(
     'Only used to find historical logs. New records are available in Audit Logs.'
@@ -443,6 +465,35 @@ export function CommonLogsFilterBar<TData>(
           onChange={(e) => handleChange('token', e.target.value)}
           onKeyDown={handleKeyDown}
         />
+      </LogsFilterField>
+      <LogsFilterField>
+        <Select
+          items={sourceItems}
+          value={sourceValue}
+          onValueChange={(value) => {
+            handleChange(
+              'source',
+              value && value !== LOG_SOURCE_ALL_VALUE ? value : undefined
+            )
+          }}
+        >
+          <SelectTrigger aria-label={t('Source')}>
+            <SelectValue className='min-w-0'>
+              <span className='truncate'>
+                {selectedSource?.label ?? t('All Sources')}
+              </span>
+            </SelectValue>
+          </SelectTrigger>
+          <SelectContent alignItemWithTrigger={false}>
+            <SelectGroup>
+              {sourceItems.map((item) => (
+                <SelectItem key={item.value} value={item.value}>
+                  {item.label}
+                </SelectItem>
+              ))}
+            </SelectGroup>
+          </SelectContent>
+        </Select>
       </LogsFilterField>
       {isAdmin && (
         <LogsFilterField>

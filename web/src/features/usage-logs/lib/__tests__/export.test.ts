@@ -46,6 +46,7 @@ const consumeLog: UsageLog = {
     cache_creation_tokens_5m: 10,
     cache_creation_tokens_1h: 5,
   }),
+  source: 'zhan_ai',
   request_id: 'req-1',
   upstream_request_id: '',
 }
@@ -100,6 +101,7 @@ describe('usage log CSV export', () => {
       '2026-10-12 08:30:05',
       '消费',
       'prod',
+      'zhan_ai',
       'default',
       'gpt-4o-mini',
       '是',
@@ -153,7 +155,8 @@ describe('usage log CSV export', () => {
     const row = getLogCsvRow(topup, false, t)
 
     expect(row.slice(1, 2)).toEqual(['充值'])
-    expect(row.slice(5, 12)).toEqual(['', '', '', '', '', '', ''])
+    expect(row.slice(3, 4)).toEqual([''])
+    expect(row.slice(6, 13)).toEqual(['', '', '', '', '', '', ''])
     expect(row.at(-1)).toBe('充值 $5')
   })
 

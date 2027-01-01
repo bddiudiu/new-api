@@ -298,6 +298,20 @@ func ListModels(c *gin.Context, modelType int) {
 		userModelNames = append(userModelNames, modelName)
 	}
 
+	// Studio only lists models visible in the token owner's model square.
+	// Keep the token's restrictions and ordering, even when the square is empty.
+	if len(userModelNames) > 0 && common.GetContextKeyString(c, constant.ContextKeyRequestSource) == operation_setting.LogSourceZhanAI {
+		usableGroups := service.GetUserUsableGroups(groups.userGroup)
+		square := filterPricingByUsableGroups(model.GetPricing(), usableGroups)
+		visible := make(map[string]bool, len(square))
+		for i := range square {
+			visible[square[i].ModelName] = true
+		}
+		userModelNames = slices.DeleteFunc(userModelNames, func(name string) bool {
+			return !visible[name]
+		})
+	}
+
 	ownerByModel := map[string]string{}
 	if len(ownerGroups) > 0 {
 		ownerByModel = getPreferredModelOwners(userModelNames, ownerGroups)

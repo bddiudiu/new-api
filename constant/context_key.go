@@ -94,4 +94,7 @@ const (
 	// ContextKeyGeminiQueryKey records that TokenAuth extracted and stripped a
 	// non-empty ?key= query credential on a Gemini-compatible route.
 	ContextKeyGeminiQueryKey ContextKey = "gemini_query_key"
+
+	// ContextKeyRequestSource stores the normalized client source recorded on usage logs.
+	ContextKeyRequestSource ContextKey = "request_source"
 )

@@ -18,6 +18,7 @@ import (
 	"github.com/QuantumNous/new-api/relaykit/types"
 	"github.com/QuantumNous/new-api/service"
 	"github.com/QuantumNous/new-api/service/authz"
+	"github.com/QuantumNous/new-api/setting/operation_setting"
 	"github.com/QuantumNous/new-api/setting/ratio_setting"
 
 	"github.com/gin-gonic/gin"
@@ -581,6 +582,17 @@ func TokenAuth() func(c *gin.Context) {
 				c.Request.Header.Set("Authorization", "Bearer "+xGoogKey)
 			}
 		}
+		// Gin caches the parsed query on first access. Read app_source only
+		// after Gemini credentials have been removed from the request URL.
+		explicitSource := c.Request.Header.Get(operation_setting.LogSourceHeader)
+		c.Request.Header.Del(operation_setting.LogSourceHeader)
+		if explicitSource == "" {
+			explicitSource = c.Query("app_source")
+		}
+		if c.GetString(string(constant.ContextKeyRequestSource)) == "" {
+			common.SetContextKey(c, constant.ContextKeyRequestSource, operation_setting.ResolveLogSource(explicitSource))
+		}
+
 		key := c.Request.Header.Get("Authorization")
 		parts := make([]string, 0)
 		if strings.HasPrefix(key, "Bearer ") || strings.HasPrefix(key, "bearer ") {
